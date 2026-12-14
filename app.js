@@ -50,6 +50,7 @@ let state = "ready";
 let round = 1;
 let phases = [];
 let phaseIndex = 0;
+let repeatedSeconds = 0;
 let firstMove = null;
 const completedMoves = new Set();
 let frame = 0;
@@ -63,11 +64,12 @@ function saveSettings() {
 }
 
 function buildPhases() {
-  const phases = [{ kind: "prep", move: 0, start: 0, end: moves[0].start, rate: 1 }];
+  const phases = [{ kind: "prep", move: 0, start: 0, end: moves[0].start, duration: moves[0].start }];
   moves.forEach((move, index) => {
-    phases.push({ kind: "work", move: index, start: move.start, end: move.end, rate: (move.end - move.start) / seconds });
+    phases.push({ kind: "work", move: index, start: move.start, end: move.end, duration: seconds });
     if (index + 1 < moves.length) {
-      phases.push({ kind: "rest", move: index + 1, start: move.end, end: moves[index + 1].start, rate: 1 });
+      const end = moves[index + 1].start;
+      phases.push({ kind: "rest", move: index + 1, start: move.end, end, duration: end - move.end });
     }
   });
   return phases;
@@ -94,10 +96,9 @@ function updateSettings() {
     button.disabled = locked || Number(input.value) === Number(bound);
   });
   const plan = buildPhases();
-  const phaseDuration = (phase) => (phase.end - phase.start) / phase.rate;
-  const fullRound = plan.reduce((sum, phase) => sum + phaseDuration(phase), 0);
+  const fullRound = plan.reduce((sum, phase) => sum + phase.duration, 0);
   const skipped = firstMove === null ? 0 : plan.slice(0, exercisePhaseIndex(plan, firstMove))
-    .reduce((sum, phase) => sum + phaseDuration(phase), 0);
+    .reduce((sum, phase) => sum + phase.duration, 0);
   const duration = Math.round(fullRound * rounds - skipped);
   const minutes = Math.floor(duration / 60);
   el("estimate").textContent = `≈ ${minutes ? `${minutes} мин ` : ""}${duration % 60} сек`;
@@ -209,15 +210,14 @@ function stopPlayback() {
 
 function setPhase(index) {
   phaseIndex = index;
-  video.playbackRate = phases[index].rate;
+  repeatedSeconds = 0;
   render();
 }
 
-function updatePosition(phase, position) {
-  const remaining = Math.max(0, (phase.end - position) / phase.rate);
-  const timeLabel = clockText(remaining);
+function updatePosition(phase, elapsed) {
+  const timeLabel = clockText(phase.duration - elapsed);
   if (el("clock").textContent !== timeLabel) el("clock").textContent = timeLabel;
-  const fraction = Math.max(0, Math.min(1, (position - phase.start) / (phase.end - phase.start)));
+  const fraction = Math.max(0, Math.min(1, elapsed / phase.duration));
   el("progress").style.setProperty("--progress", fraction);
 }
 
@@ -226,7 +226,7 @@ function seekToPhase(index) {
   const phase = phases[index];
   video.currentTime = phase.start;
   setPhase(index);
-  updatePosition(phase, phase.start);
+  updatePosition(phase, 0);
 }
 
 function selectMove(index) {
@@ -244,14 +244,26 @@ function selectMove(index) {
 function sync() {
   if (state !== "running" || video.seeking) return;
   const phase = phases[phaseIndex];
-  if (video.currentTime < phase.end) {
-    updatePosition(phase, video.currentTime);
+  const position = video.currentTime;
+  const clipDuration = phase.end - phase.start;
+  const elapsed = repeatedSeconds + Math.max(0, Math.min(clipDuration, position - phase.start));
+  if (elapsed < phase.duration - 0.0001) {
+    if (position >= phase.end) {
+      repeatedSeconds += clipDuration;
+      video.currentTime = phase.start;
+    }
+    updatePosition(phase, elapsed);
     return;
   }
   if (phase.kind === "work") completedMoves.add(`${round}:${phase.move}`);
-  if (phaseIndex < phases.length - 1) {
-    setPhase(phaseIndex + 1);
-    updatePosition(phases[phaseIndex], video.currentTime);
+  const next = phases[phaseIndex + 1];
+  if (next) {
+    if (position >= next.start && position < next.end) {
+      setPhase(phaseIndex + 1);
+      updatePosition(next, position - next.start);
+    } else {
+      seekToPhase(phaseIndex + 1);
+    }
   } else if (round < rounds) {
     round += 1;
     seekToPhase(0);
@@ -312,7 +324,6 @@ primary.addEventListener("click", () => {
     const position = video.currentTime;
     video.load();
     video.currentTime = position;
-    video.playbackRate = phases[phaseIndex].rate;
   }
   play();
 });
