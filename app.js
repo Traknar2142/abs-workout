@@ -13,6 +13,9 @@ const screen = el("screen");
 const primary = el("primary");
 const roundInput = el("rounds");
 const secondsInput = el("seconds");
+const restInput = el("rest");
+const timeInputs = [roundInput, secondsInput, restInput];
+const defaultRestSeconds = Number(restInput.defaultValue);
 const stepButtons = [...document.querySelectorAll(".stepper button")];
 const listRows = moves.map((move, index) => {
   const item = document.createElement("li");
@@ -44,6 +47,7 @@ const limit = (value, input, fallback) => Number.isFinite(value)
   : fallback;
 let rounds = limit(saved.rounds, roundInput, 1);
 let seconds = limit(saved.seconds, secondsInput, 20);
+let restSeconds = limit(saved.restSeconds, restInput, defaultRestSeconds);
 video.muted = saved.muted === true;
 
 let state = "ready";
@@ -60,16 +64,20 @@ let playAttempt = 0;
 let mediaState = "loading";
 
 function saveSettings() {
-  try { localStorage.setItem(preferenceKey, JSON.stringify({ rounds, seconds, muted: video.muted })); } catch {}
+  try { localStorage.setItem(preferenceKey, JSON.stringify({ rounds, seconds, restSeconds, muted: video.muted })); } catch {}
 }
 
 function buildPhases() {
   const phases = [{ kind: "prep", move: 0, start: 0, end: moves[0].start, duration: moves[0].start }];
   moves.forEach((move, index) => {
     phases.push({ kind: "work", move: index, start: move.start, end: move.end, duration: seconds });
-    if (index + 1 < moves.length) {
+    if (restSeconds > 0 && index + 1 < moves.length) {
       const end = moves[index + 1].start;
-      phases.push({ kind: "rest", move: index + 1, start: move.end, end, duration: end - move.end });
+      const sourceDuration = end - move.end;
+      const duration = restSeconds === defaultRestSeconds ? sourceDuration : restSeconds;
+      // Short rests keep the end of the source transition, including its countdown.
+      const start = duration < sourceDuration ? end - duration : move.end;
+      phases.push({ kind: "rest", move: index + 1, start, end, duration });
     }
   });
   return phases;
@@ -87,9 +95,9 @@ function clockText(total) {
 function updateSettings() {
   roundInput.value = rounds;
   secondsInput.value = seconds;
+  restInput.value = restSeconds;
   const locked = state === "running" || state === "paused";
-  roundInput.disabled = locked;
-  secondsInput.disabled = locked;
+  timeInputs.forEach((input) => { input.disabled = locked; });
   stepButtons.forEach((button) => {
     const input = el(button.dataset.for);
     const bound = Number(button.dataset.delta) < 0 ? input.min : input.max;
@@ -231,6 +239,7 @@ function seekToPhase(index) {
 
 function selectMove(index) {
   if (state === "ready" || state === "complete") {
+    readSettings();
     state = "ready";
     firstMove = index;
     screen.classList.remove("playing");
@@ -315,6 +324,7 @@ primary.addEventListener("click", () => {
     return;
   }
   if (state === "ready" || state === "complete") {
+    readSettings();
     phases = buildPhases();
     round = 1;
     completedMoves.clear();
@@ -348,12 +358,17 @@ el("sound").addEventListener("click", () => {
 function readSettings() {
   rounds = limit(roundInput.valueAsNumber, roundInput, rounds);
   seconds = limit(secondsInput.valueAsNumber, secondsInput, seconds);
+  restSeconds = limit(restInput.valueAsNumber, restInput, restSeconds);
   saveSettings();
+}
+
+function applySettings() {
+  readSettings();
   render();
 }
 
-[roundInput, secondsInput].forEach((input) => {
-  input.addEventListener("change", readSettings);
+timeInputs.forEach((input) => {
+  input.addEventListener("change", applySettings);
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter") input.blur();
   });
@@ -361,7 +376,7 @@ function readSettings() {
 stepButtons.forEach((button) => button.addEventListener("click", () => {
   const input = el(button.dataset.for);
   input.value = limit(input.valueAsNumber + Number(button.dataset.delta), input, Number(input.min));
-  readSettings();
+  applySettings();
 }));
 video.addEventListener("timeupdate", sync);
 video.addEventListener("error", () => {

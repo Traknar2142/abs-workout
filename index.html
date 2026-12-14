@@ -8,7 +8,7 @@
   <title>Круговая тренировка кора</title>
   <link rel="stylesheet" href="./style.css">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script type="module" src="./app.js?v=4"></script>
+  <script type="module" src="./app.js?v=5"></script>
 </head>
 <body>
   <main class="shell">
@@ -67,6 +67,14 @@
               <button type="button" data-for="seconds" data-delta="-5" aria-label="Уменьшить длительность на 5 секунд">−</button>
               <input id="seconds" type="number" min="10" max="40" value="20" inputmode="numeric">
               <button type="button" data-for="seconds" data-delta="5" aria-label="Увеличить длительность на 5 секунд">+</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div><label for="rest">Отдых между упражнениями</label><small>0–60 сек</small></div>
+            <div class="stepper">
+              <button type="button" data-for="rest" data-delta="-5" aria-label="Сократить отдых на 5 секунд">−</button>
+              <input id="rest" type="number" min="0" max="60" value="10" inputmode="numeric">
+              <button type="button" data-for="rest" data-delta="5" aria-label="Продлить отдых на 5 секунд">+</button>
             </div>
           </div>
         </section>
