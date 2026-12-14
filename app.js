@@ -14,7 +14,8 @@ const primary = el("primary");
 const roundInput = el("rounds");
 const secondsInput = el("seconds");
 const restInput = el("rest");
-const timeInputs = [roundInput, secondsInput, restInput];
+const roundRestInput = el("round-rest");
+const settingInputs = [roundInput, secondsInput, restInput, roundRestInput];
 const defaultRestSeconds = Number(restInput.defaultValue);
 const stepButtons = [...document.querySelectorAll(".stepper button")];
 const listRows = moves.map((move, index) => {
@@ -48,6 +49,7 @@ const limit = (value, input, fallback) => Number.isFinite(value)
 let rounds = limit(saved.rounds, roundInput, 1);
 let seconds = limit(saved.seconds, secondsInput, 20);
 let restSeconds = limit(saved.restSeconds, restInput, defaultRestSeconds);
+let roundRestSeconds = limit(saved.roundRestSeconds, roundRestInput, Number(roundRestInput.defaultValue));
 video.muted = saved.muted === true;
 
 let state = "ready";
@@ -55,6 +57,7 @@ let round = 1;
 let phases = [];
 let phaseIndex = 0;
 let repeatedSeconds = 0;
+let roundRest = null;
 let firstMove = null;
 const completedMoves = new Set();
 let frame = 0;
@@ -64,7 +67,7 @@ let playAttempt = 0;
 let mediaState = "loading";
 
 function saveSettings() {
-  try { localStorage.setItem(preferenceKey, JSON.stringify({ rounds, seconds, restSeconds, muted: video.muted })); } catch {}
+  try { localStorage.setItem(preferenceKey, JSON.stringify({ rounds, seconds, restSeconds, roundRestSeconds, muted: video.muted })); } catch {}
 }
 
 function buildPhases() {
@@ -96,18 +99,20 @@ function updateSettings() {
   roundInput.value = rounds;
   secondsInput.value = seconds;
   restInput.value = restSeconds;
+  roundRestInput.value = roundRestSeconds;
   const locked = state === "running" || state === "paused";
-  timeInputs.forEach((input) => { input.disabled = locked; });
+  settingInputs.forEach((input) => { input.disabled = locked; });
   stepButtons.forEach((button) => {
     const input = el(button.dataset.for);
     const bound = Number(button.dataset.delta) < 0 ? input.min : input.max;
     button.disabled = locked || Number(input.value) === Number(bound);
   });
   const plan = buildPhases();
-  const fullRound = plan.reduce((sum, phase) => sum + phase.duration, 0);
+  const [prep, ...exercisePhases] = plan;
+  const fullRound = exercisePhases.reduce((sum, phase) => sum + phase.duration, 0);
   const skipped = firstMove === null ? 0 : plan.slice(0, exercisePhaseIndex(plan, firstMove))
     .reduce((sum, phase) => sum + phase.duration, 0);
-  const duration = Math.round(fullRound * rounds - skipped);
+  const duration = Math.round(prep.duration + fullRound * rounds + roundRestSeconds * (rounds - 1) - skipped);
   const minutes = Math.floor(duration / 60);
   el("estimate").textContent = `≈ ${minutes ? `${minutes} мин ` : ""}${duration % 60} сек`;
   listRows.forEach((row) => { row.duration.textContent = `${seconds} сек`; });
@@ -122,17 +127,17 @@ function updateSound() {
 function render() {
   const phase = phases[phaseIndex];
   const inWorkout = state === "running" || state === "paused";
-  const moveIndex = inWorkout ? phase.move : (firstMove ?? 0);
+  const phaseKind = roundRest ? "rest" : phase?.kind;
+  const moveIndex = roundRest ? 0 : inWorkout ? phase.move : (firstMove ?? 0);
   const phaseLabels = { prep: "Приготовьтесь", work: "Упражнение", rest: "Отдых" };
-  el("phase").textContent = state === "paused" ? "Пауза" : inWorkout ? phaseLabels[phase.kind] : "Готовы?";
-  el("phase").dataset.kind = inWorkout && state !== "paused" ? phase.kind : "";
+  const inWorkoutLabel = roundRest ? "Отдых между кругами" : phaseLabels[phaseKind];
+  el("phase").textContent = state === "paused" ? "Пауза" : inWorkout ? inWorkoutLabel : "Готовы?";
+  el("phase").dataset.kind = inWorkout && state !== "paused" ? phaseKind : "";
   el("round-status").textContent = `Круг ${inWorkout ? round : 1} из ${rounds}`;
   el("move-name").textContent = moves[moveIndex].title;
-  el("move-count").textContent = inWorkout && phase.kind === "rest" ? "Дальше" : `Упражнение ${moveIndex + 1} из ${moves.length}`;
-  if (!inWorkout) {
-    el("clock").textContent = clockText(seconds);
-    el("poster").src = `./move-${moveIndex + 1}.jpg`;
-  }
+  el("move-count").textContent = inWorkout && phaseKind === "rest" ? "Дальше" : `Упражнение ${moveIndex + 1} из ${moves.length}`;
+  if (!inWorkout) el("clock").textContent = clockText(seconds);
+  if (!screen.classList.contains("playing")) el("poster").src = `./move-${moveIndex + 1}.jpg`;
   el("completion").hidden = state !== "complete";
   if (state === "complete") el("result").textContent = `Выполнено упражнений: ${completedMoves.size}`;
   primary.disabled = mediaState === "loading";
@@ -222,10 +227,10 @@ function setPhase(index) {
   render();
 }
 
-function updatePosition(phase, elapsed) {
-  const timeLabel = clockText(phase.duration - elapsed);
+function updatePosition(duration, elapsed) {
+  const timeLabel = clockText(duration - elapsed);
   if (el("clock").textContent !== timeLabel) el("clock").textContent = timeLabel;
-  const fraction = Math.max(0, Math.min(1, elapsed / phase.duration));
+  const fraction = Math.max(0, Math.min(1, elapsed / duration));
   el("progress").style.setProperty("--progress", fraction);
 }
 
@@ -234,7 +239,7 @@ function seekToPhase(index) {
   const phase = phases[index];
   video.currentTime = phase.start;
   setPhase(index);
-  updatePosition(phase, 0);
+  updatePosition(phase.duration, 0);
 }
 
 function selectMove(index) {
@@ -247,11 +252,39 @@ function selectMove(index) {
     render();
     return;
   }
+  const resumeVideo = roundRest && state === "running";
+  roundRest = null;
   seekToPhase(exercisePhaseIndex(phases, index));
+  if (resumeVideo) play();
+}
+
+function remainingRoundRest() {
+  return Math.max(0, roundRest.remaining - (performance.now() - roundRest.startedAt) / 1000);
+}
+
+function resumeRoundRest() {
+  roundRest.startedAt = performance.now();
+  state = "running";
+  render();
+  updatePosition(roundRestSeconds, roundRestSeconds - roundRest.remaining);
+  if (!frame) frame = requestAnimationFrame(updateFrame);
+  keepScreenOn();
 }
 
 function sync() {
-  if (state !== "running" || video.seeking) return;
+  if (state !== "running") return;
+  if (roundRest) {
+    const remaining = remainingRoundRest();
+    if (remaining > 0) {
+      updatePosition(roundRestSeconds, roundRestSeconds - remaining);
+    } else {
+      roundRest = null;
+      seekToPhase(exercisePhaseIndex(phases, 0));
+      play();
+    }
+    return;
+  }
+  if (video.seeking) return;
   const phase = phases[phaseIndex];
   const position = video.currentTime;
   const clipDuration = phase.end - phase.start;
@@ -261,7 +294,7 @@ function sync() {
       repeatedSeconds += clipDuration;
       video.currentTime = phase.start;
     }
-    updatePosition(phase, elapsed);
+    updatePosition(phase.duration, elapsed);
     return;
   }
   if (phase.kind === "work") completedMoves.add(`${round}:${phase.move}`);
@@ -269,13 +302,20 @@ function sync() {
   if (next) {
     if (position >= next.start && position < next.end) {
       setPhase(phaseIndex + 1);
-      updatePosition(next, position - next.start);
+      updatePosition(next.duration, position - next.start);
     } else {
       seekToPhase(phaseIndex + 1);
     }
   } else if (round < rounds) {
     round += 1;
-    seekToPhase(0);
+    if (roundRestSeconds > 0) {
+      roundRest = { remaining: roundRestSeconds, startedAt: 0 };
+      video.pause();
+      screen.classList.remove("playing");
+      resumeRoundRest();
+    } else {
+      seekToPhase(exercisePhaseIndex(phases, 0));
+    }
   } else {
     state = "complete";
     firstMove = null;
@@ -287,7 +327,7 @@ function sync() {
 function updateFrame() {
   frame = 0;
   sync();
-  if (state === "running") frame = requestAnimationFrame(updateFrame);
+  if (state === "running" && !frame) frame = requestAnimationFrame(updateFrame);
 }
 
 function play() {
@@ -318,9 +358,14 @@ primary.addEventListener("click", () => {
   }
   if (mediaState !== "ready") return;
   if (state === "running") {
+    if (roundRest) roundRest.remaining = remainingRoundRest();
     state = "paused";
     stopPlayback();
     render();
+    return;
+  }
+  if (roundRest) {
+    resumeRoundRest();
     return;
   }
   if (state === "ready" || state === "complete") {
@@ -341,6 +386,7 @@ primary.addEventListener("click", () => {
 el("reset").addEventListener("click", () => {
   state = "ready";
   firstMove = null;
+  roundRest = null;
   stopPlayback();
   screen.classList.remove("playing");
   el("progress").style.setProperty("--progress", 0);
@@ -359,6 +405,7 @@ function readSettings() {
   rounds = limit(roundInput.valueAsNumber, roundInput, rounds);
   seconds = limit(secondsInput.valueAsNumber, secondsInput, seconds);
   restSeconds = limit(restInput.valueAsNumber, restInput, restSeconds);
+  roundRestSeconds = limit(roundRestInput.valueAsNumber, roundRestInput, roundRestSeconds);
   saveSettings();
 }
 
@@ -367,7 +414,7 @@ function applySettings() {
   render();
 }
 
-timeInputs.forEach((input) => {
+settingInputs.forEach((input) => {
   input.addEventListener("change", applySettings);
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter") input.blur();
@@ -387,7 +434,7 @@ video.addEventListener("error", () => {
   showFeedback("Не удалось загрузить видео. Проверьте подключение и нажмите «Продолжить».");
 });
 video.addEventListener("pause", () => {
-  if (!video.paused || state !== "running" || video.ended) return;
+  if (!video.paused || state !== "running" || video.ended || roundRest) return;
   state = "paused";
   stopPlayback();
   render();
