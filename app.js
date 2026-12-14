@@ -1,3 +1,5 @@
+import { WorkoutAudio } from "./audio.js?v=7";
+
 const moves = [
   { title: "Скалолаз", start: 3.40, end: 23.40 },
   { title: "Прыжки в планке", start: 33.30, end: 53.30 },
@@ -9,6 +11,7 @@ const moves = [
 
 const el = (id) => document.getElementById(id);
 const video = el("video");
+const workoutAudio = new WorkoutAudio();
 const screen = el("screen");
 const primary = el("primary");
 const roundInput = el("rounds");
@@ -50,7 +53,8 @@ let rounds = limit(saved.rounds, roundInput, 1);
 let seconds = limit(saved.seconds, secondsInput, 20);
 let restSeconds = limit(saved.restSeconds, restInput, defaultRestSeconds);
 let roundRestSeconds = limit(saved.roundRestSeconds, roundRestInput, Number(roundRestInput.defaultValue));
-video.muted = saved.muted === true;
+video.muted = true;
+workoutAudio.muted = saved.muted === true;
 
 let state = "ready";
 let round = 1;
@@ -58,6 +62,8 @@ let phases = [];
 let phaseIndex = 0;
 let repeatedSeconds = 0;
 let roundRest = null;
+const spokenCues = new Set();
+const countdownCues = ["", "one", "two", "three", "four", "five"];
 let firstMove = null;
 const completedMoves = new Set();
 let frame = 0;
@@ -67,7 +73,7 @@ let playAttempt = 0;
 let mediaState = "loading";
 
 function saveSettings() {
-  try { localStorage.setItem(preferenceKey, JSON.stringify({ rounds, seconds, restSeconds, roundRestSeconds, muted: video.muted })); } catch {}
+  try { localStorage.setItem(preferenceKey, JSON.stringify({ rounds, seconds, restSeconds, roundRestSeconds, muted: workoutAudio.muted })); } catch {}
 }
 
 function buildPhases() {
@@ -119,9 +125,9 @@ function updateSettings() {
 }
 
 function updateSound() {
-  el("sound").setAttribute("aria-pressed", String(!video.muted));
-  el("sound-label").textContent = video.muted ? "Звук выключен" : "Звук включён";
-  el("sound").firstElementChild.textContent = video.muted ? "◖×" : "◖))";
+  el("sound").setAttribute("aria-pressed", String(!workoutAudio.muted));
+  el("sound-label").textContent = workoutAudio.muted ? "Звук выключен" : "Звук включён";
+  el("sound").firstElementChild.textContent = workoutAudio.muted ? "◖×" : "◖))";
 }
 
 function render() {
@@ -142,7 +148,7 @@ function render() {
   if (state === "complete") el("result").textContent = `Выполнено упражнений: ${completedMoves.size}`;
   primary.disabled = mediaState === "loading";
   const actionLabels = { ready: "Начать тренировку", running: "Пауза", paused: "Продолжить", complete: "Начать заново" };
-  const loadingLabels = { loading: "Загружаем видео…", failed: "Повторить загрузку" };
+  const loadingLabels = { loading: "Загружаем тренировку…", failed: "Повторить загрузку" };
   el("action-label").textContent = loadingLabels[mediaState] ?? actionLabels[state];
   el("action-icon").textContent = state === "running" ? "❚❚" : "▶";
   el("reset").hidden = !inWorkout;
@@ -167,7 +173,7 @@ async function loadMedia() {
   try {
     // The hosting gateway can respond to Range requests with the whole file.
     // A local Blob lets the video element seek without network byte ranges.
-    const response = await fetch("./workout.mp4");
+    const [response] = await Promise.all([fetch("./workout.mp4?v=2"), workoutAudio.load()]);
     if (!response.ok) throw new Error("Video download failed");
     const recording = await response.blob();
     if (!recording.size) throw new Error("Video file is empty");
@@ -192,7 +198,7 @@ async function loadMedia() {
       URL.revokeObjectURL(url);
     }
     mediaState = "failed";
-    showFeedback("Не удалось загрузить видео. Проверьте подключение и повторите загрузку.");
+    showFeedback("Не удалось загрузить видео или звук. Проверьте подключение и повторите загрузку.");
   }
   render();
 }
@@ -213,18 +219,32 @@ async function keepScreenOn() {
   } finally { wakePending = false; }
 }
 
-function stopPlayback() {
+function stopPlayback({ resetAudio = false } = {}) {
   playAttempt += 1;
   cancelAnimationFrame(frame);
   frame = 0;
   video.pause();
+  workoutAudio.stop({ reset: resetAudio });
   wakeLock?.release().catch(() => {});
 }
 
 function setPhase(index) {
   phaseIndex = index;
   repeatedSeconds = 0;
+  spokenCues.clear();
+  workoutAudio.cancelCue();
   render();
+}
+
+function speakOnce(cue) {
+  if (!spokenCues.has(cue) && workoutAudio.playCue(cue)) spokenCues.add(cue);
+}
+
+function speakCountdown(remaining, maxCount) {
+  const second = Math.ceil(remaining - 0.0001);
+  if (second >= 1 && second <= maxCount && remaining > second - 0.35) {
+    speakOnce(countdownCues[second]);
+  }
 }
 
 function updatePosition(duration, elapsed) {
@@ -265,6 +285,7 @@ function remainingRoundRest() {
 function resumeRoundRest() {
   roundRest.startedAt = performance.now();
   state = "running";
+  workoutAudio.start();
   render();
   updatePosition(roundRestSeconds, roundRestSeconds - roundRest.remaining);
   if (!frame) frame = requestAnimationFrame(updateFrame);
@@ -277,6 +298,7 @@ function sync() {
     const remaining = remainingRoundRest();
     if (remaining > 0) {
       updatePosition(roundRestSeconds, roundRestSeconds - remaining);
+      if (roundRestSeconds - remaining >= 0.6) speakCountdown(remaining, 5);
     } else {
       roundRest = null;
       seekToPhase(exercisePhaseIndex(phases, 0));
@@ -295,6 +317,12 @@ function sync() {
       video.currentTime = phase.start;
     }
     updatePosition(phase.duration, elapsed);
+    if (!video.paused) {
+      if (phase.kind === "work" && elapsed < 0.75) speakOnce("go");
+      if (phase.kind !== "rest" || elapsed >= 0.6) {
+        speakCountdown(phase.duration - elapsed, phase.kind === "work" ? 3 : 5);
+      }
+    }
     return;
   }
   if (phase.kind === "work") completedMoves.add(`${round}:${phase.move}`);
@@ -306,20 +334,24 @@ function sync() {
     } else {
       seekToPhase(phaseIndex + 1);
     }
+    if (phase.kind === "work" && next.kind === "rest") workoutAudio.playCue("stop");
   } else if (round < rounds) {
     round += 1;
     if (roundRestSeconds > 0) {
       roundRest = { remaining: roundRestSeconds, startedAt: 0 };
+      spokenCues.clear();
       video.pause();
       screen.classList.remove("playing");
       resumeRoundRest();
+      workoutAudio.playCue("stop");
     } else {
       seekToPhase(exercisePhaseIndex(phases, 0));
     }
   } else {
     state = "complete";
     firstMove = null;
-    stopPlayback();
+    stopPlayback({ resetAudio: true });
+    workoutAudio.playCue("stop");
     render();
   }
 }
@@ -335,6 +367,7 @@ function play() {
   state = "running";
   render();
   showFeedback();
+  workoutAudio.start();
   video.play().then(() => {
     if (attempt !== playAttempt) return;
     screen.classList.add("playing");
@@ -387,7 +420,7 @@ el("reset").addEventListener("click", () => {
   state = "ready";
   firstMove = null;
   roundRest = null;
-  stopPlayback();
+  stopPlayback({ resetAudio: true });
   screen.classList.remove("playing");
   el("progress").style.setProperty("--progress", 0);
   showFeedback();
@@ -396,7 +429,8 @@ el("reset").addEventListener("click", () => {
 });
 
 el("sound").addEventListener("click", () => {
-  video.muted = !video.muted;
+  workoutAudio.muted = !workoutAudio.muted;
+  if (!workoutAudio.muted && state === "running") workoutAudio.start();
   updateSound();
   saveSettings();
 });
