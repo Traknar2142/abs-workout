@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f4fa">
+  <meta name="description" content="Круговая тренировка кора с видео, звуком и настраиваемым таймером.">
+  <title>Круговая тренировка кора</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script type="module" src="./app.js?v=3"></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="masthead">
+      <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>Тренировка кора</span>
+      <button id="sound" class="sound" type="button" aria-pressed="true"><span class="speaker" aria-hidden="true">◖))</span> <span id="sound-label">Звук включён</span></button>
+    </header>
+
+    <h1>Круговая тренировка</h1>
+    <div class="layout">
+      <section class="player" aria-label="Видео и таймер">
+        <div class="screen" id="screen">
+          <img id="poster" src="./move-1.jpg" alt="">
+          <video id="video" playsinline preload="auto" disablepictureinpicture></video>
+          <div class="shade"></div>
+          <div class="screen-top">
+            <span id="phase" class="phase" role="status">Готовы?</span>
+            <span id="round-status" class="round">Круг 1 из 1</span>
+          </div>
+          <div class="screen-bottom">
+            <div class="move-copy">
+              <span id="move-count" class="move-count">Упражнение 1 из 6</span>
+              <h2 id="move-name">Скалолаз</h2>
+            </div>
+            <div id="clock" class="clock" role="timer" aria-label="Осталось времени">00:20</div>
+          </div>
+          <div class="progress" id="progress" aria-hidden="true"></div>
+          <div class="completion" id="completion" hidden>
+            <span aria-hidden="true">✓</span>
+            <h2>Тренировка завершена</h2>
+            <p id="result"></p>
+          </div>
+        </div>
+        <div class="player-actions">
+          <button id="primary" type="button" disabled><span id="action-icon" aria-hidden="true">▶</span><span id="action-label">Загружаем видео…</span></button>
+          <button id="reset" type="button" hidden>Сбросить</button>
+        </div>
+        <p id="feedback" class="feedback" role="status" hidden></p>
+      </section>
+
+      <aside class="sidebar">
+        <section class="settings" aria-labelledby="settings-heading">
+          <div class="card-title"><h2 id="settings-heading">Настройки</h2><span id="estimate" class="estimate">≈ 2 мин 53 сек</span></div>
+          <div class="setting-row">
+            <div><label for="rounds">Количество кругов</label><small>В каждом по 6 упражнений</small></div>
+            <div class="stepper">
+              <button type="button" data-for="rounds" data-delta="-1" aria-label="Уменьшить количество кругов">−</button>
+              <input id="rounds" type="number" min="1" max="12" value="1" inputmode="numeric">
+              <button type="button" data-for="rounds" data-delta="1" aria-label="Увеличить количество кругов">+</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div><label for="seconds">Длительность упражнения</label><small>В секундах · 10–40 сек</small></div>
+            <div class="stepper">
+              <button type="button" data-for="seconds" data-delta="-5" aria-label="Уменьшить длительность на 5 секунд">−</button>
+              <input id="seconds" type="number" min="10" max="40" value="20" inputmode="numeric">
+              <button type="button" data-for="seconds" data-delta="5" aria-label="Увеличить длительность на 5 секунд">+</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="program" aria-labelledby="program-heading">
+          <div class="card-title"><h2 id="program-heading">Упражнения круга</h2></div>
+          <p class="program-hint">Нажмите на упражнение, чтобы переключиться на него.</p>
+          <ol id="moves"></ol>
+        </section>
+      </aside>
+    </div>
+    <footer>Видео и звук из записи <span>@arielyu.fit</span></footer>
+  </main>
+</body>
+</html>
